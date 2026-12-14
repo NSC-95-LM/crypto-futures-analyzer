@@ -5,31 +5,28 @@ from app.binance.client import binance_client
 from app.indicators.engine import TechnicalAnalysisEngine
 from app.market_structure.engine import MarketStructureEngine
 from app.orderbook.intelligence import OrderBookIntelligenceEngine
+from app.risk.manager import risk_manager
 
 logger = logging.getLogger("decision_engine")
 
 class DecisionPredictionEngine:
     """
-    Module Eight: Decision and Prediction Engine (README Section 11 & 12).
-    Combines:
-      - Trend Analysis (20%)
-      - Momentum (20%)
-      - Volume & Flow (15%)
-      - Market Structure (20%)
-      - Order Book Intelligence (15%)
-      - Futures Intelligence (10%)
-    Performs Multi-Timeframe Confluence (15m, 1h, 4h), calculates Entry Zones,
-    Stop Loss (ATR/Structure based), Target 1 & Target 2, Risk/Reward ratio,
-    and returns a definitive status: LONG, SHORT, or HOLD / NO TRADE.
+    Unified Decision & Market Evaluation Engine (Version 2.5).
+    Acts as the Single Source of Analytical Truth for:
+      - Multi-Coin Scanner Engine (Engine A 4H & Engine B 15M)
+      - Grand Chart Studio & Decision Panel
+      - Risk Management & Cost Breakdown
+    Ensures identical symbol, timeframe, and candle inputs produce 100% consistent scores and verdicts.
     """
 
     WEIGHTS = {
-        "trend": 0.20,
-        "momentum": 0.20,
-        "volume": 0.15,
-        "market_structure": 0.20,
-        "order_book": 0.15,
+        "trend": 0.18,
+        "momentum": 0.16,
+        "volume": 0.14,
+        "market_structure": 0.16,
+        "order_book": 0.12,
         "futures_intelligence": 0.10,
+        "custom_indicator_suite": 0.14,
     }
 
     @classmethod
@@ -38,7 +35,7 @@ class DecisionPredictionEngine:
         ema_20 = trend_data.get("ema_20") or current_price
         ema_50 = trend_data.get("ema_50") or current_price
         ema_200 = trend_data.get("ema_200")
-        adx = trend_data.get("adx") or 20.0
+        adx = trend_data.get("adx_14") or 20.0
 
         long_sub = 50.0
         short_sub = 50.0
@@ -89,7 +86,6 @@ class DecisionPredictionEngine:
         long_sub = 50.0
         short_sub = 50.0
 
-        # RSI momentum bands
         if 52 <= rsi <= 68:
             long_sub += 25
             short_sub -= 15
@@ -103,7 +99,6 @@ class DecisionPredictionEngine:
             short_sub -= 10
             long_sub += 15
 
-        # MACD histogram expansion
         if hist > 0:
             long_sub += 25
             short_sub -= 20
@@ -128,7 +123,6 @@ class DecisionPredictionEngine:
         short_sub = 50.0
 
         if rvol > 1.25:
-            # High activity volume confirmation
             if taker_ratio > 1.1:
                 long_sub += 25
                 short_sub -= 15
@@ -139,7 +133,6 @@ class DecisionPredictionEngine:
                 long_sub += 10
                 short_sub += 10
         elif rvol < 0.7:
-            # Low volume warning
             long_sub -= 10
             short_sub -= 10
 
@@ -160,22 +153,24 @@ class DecisionPredictionEngine:
     @classmethod
     def evaluate_structure(cls, structure: Dict[str, Any]) -> Dict[str, Any]:
         trend_struct = structure.get("trend_structure", "RANGING_CONSOLIDATION")
-        recent_breakout = structure.get("recent_breakout", "NONE")
+        recent_breakout = structure.get("structural_events", [])
+        has_bullish_bos = any(e.get("type") == "BOS_BULLISH" for e in recent_breakout)
+        has_bearish_bos = any(e.get("type") == "BOS_BEARISH" for e in recent_breakout)
 
         long_sub = 50.0
         short_sub = 50.0
 
-        if "UPTREND" in trend_struct or "BULLISH" in trend_struct:
+        if "BULLISH" in trend_struct or "UPTREND" in trend_struct:
             long_sub += 30
             short_sub -= 25
-        elif "DOWNTREND" in trend_struct or "BEARISH" in trend_struct:
+        elif "BEARISH" in trend_struct or "DOWNTREND" in trend_struct:
             short_sub += 30
             long_sub -= 25
 
-        if recent_breakout == "BULLISH_BOS":
+        if has_bullish_bos:
             long_sub += 20
             short_sub -= 20
-        elif recent_breakout == "BEARISH_BOS":
+        elif has_bearish_bos:
             short_sub += 20
             long_sub -= 20
 
@@ -183,7 +178,7 @@ class DecisionPredictionEngine:
             "long": max(0, min(100, int(round(long_sub)))),
             "short": max(0, min(100, int(round(short_sub)))),
             "structure": trend_struct,
-            "breakout": recent_breakout
+            "breakout": "BULLISH_BOS" if has_bullish_bos else ("BEARISH_BOS" if has_bearish_bos else "NONE")
         }
 
     @classmethod
@@ -201,10 +196,10 @@ class DecisionPredictionEngine:
             short_sub += 30
             long_sub -= 25
 
-        if pressure == "HEAVY_BUY_PRESSURE":
+        if "BUY" in pressure:
             long_sub += 20
             short_sub -= 15
-        elif pressure == "HEAVY_SELL_PRESSURE":
+        elif "SELL" in pressure:
             short_sub += 20
             long_sub -= 15
 
@@ -217,16 +212,14 @@ class DecisionPredictionEngine:
 
     @classmethod
     def evaluate_futures(cls, mark_data: Dict[str, Any]) -> Dict[str, Any]:
-        funding = float(mark_data.get("lastFundingRate", 0.0))
+        funding = float(mark_data.get("lastFundingRate", 0.0)) if isinstance(mark_data, dict) else 0.0
         long_sub = 50.0
         short_sub = 50.0
 
         if funding < -0.0003:
-            # Negative funding -> Shorts pay Longs -> Short squeeze potential
             long_sub += 35
             short_sub -= 15
         elif funding > 0.0006:
-            # Highly positive funding -> Longs pay Shorts -> Long squeeze / flush risk
             short_sub += 35
             long_sub -= 15
 
@@ -238,59 +231,97 @@ class DecisionPredictionEngine:
         }
 
     @classmethod
-    async def analyze_decision(
-        cls, 
-        symbol: str = "BTCUSDT",
-        primary_interval: str = "1h"
-    ) -> Dict[str, Any]:
-        symbol = symbol.upper()
+    def evaluate_custom_indicators(cls, ind: Dict[str, Any]) -> Dict[str, Any]:
+        trend_obj = ind.get("trend", {})
+        c_intel = ind.get("candle_intelligence", {})
+        final_ind = ind.get("final_indicator_verdict", {})
 
-        # Multi-timeframe fetch: 15m (Intraday), 1h (Primary/Broader), 4h (Major Trend)
-        fetch_15m = binance_client.get_klines(symbol=symbol, interval="15m", limit=100)
-        fetch_1h = binance_client.get_klines(symbol=symbol, interval="1h", limit=150)
-        fetch_4h = binance_client.get_klines(symbol=symbol, interval="4h", limit=100)
-        fetch_depth = binance_client.get_depth(symbol=symbol, limit=50)
-        fetch_mark = binance_client.get_mark_price(symbol=symbol)
+        long_sub = 50.0
+        short_sub = 50.0
 
-        klines_15m, klines_1h, klines_4h, depth_data, mark_data = await asyncio.gather(
-            fetch_15m, fetch_1h, fetch_4h, fetch_depth, fetch_mark
-        )
+        # EMA Crossover
+        ema_intel = trend_obj.get("ema_crossover_intelligence", {})
+        if ema_intel.get("fresh_bullish_alert"):
+            long_sub += 20
+        elif ema_intel.get("summary_verdict") in ["STRONG_BULLISH", "MODERATE_BULLISH"]:
+            long_sub += 12
 
-        if not klines_1h or len(klines_1h) < 30:
-            return {"error": f"Insufficient kline data for {symbol}"}
+        if ema_intel.get("fresh_bearish_alert"):
+            short_sub += 20
+        elif ema_intel.get("summary_verdict") in ["STRONG_BEARISH", "MODERATE_BEARISH"]:
+            short_sub += 12
 
-        # Indicators across timeframes
-        ind_1h = TechnicalAnalysisEngine.calculate_all(klines_1h)
-        ind_15m = TechnicalAnalysisEngine.calculate_all(klines_15m) if klines_15m and len(klines_15m) >= 30 else ind_1h
-        ind_4h = TechnicalAnalysisEngine.calculate_all(klines_4h) if klines_4h and len(klines_4h) >= 30 else ind_1h
+        # SuperTrend
+        st_obj = trend_obj.get("supertrend", {})
+        if st_obj.get("status") == "BULLISH":
+            long_sub += 15
+            short_sub -= 10
+        else:
+            short_sub += 15
+            long_sub -= 10
 
-        struct_1h = MarketStructureEngine.analyze_structure(klines_1h)
-        ob_intel = OrderBookIntelligenceEngine.analyze_order_book(depth_data)
+        # Ichimoku
+        ichi_obj = trend_obj.get("ichimoku", {})
+        if ichi_obj.get("verdict") == "STRONG_BULLISH":
+            long_sub += 12
+        elif ichi_obj.get("verdict") == "STRONG_BEARISH":
+            short_sub += 12
 
-        current_price = ind_1h.get("current_price", 0.0)
-        atr_14 = ind_1h.get("volatility", {}).get("atr_14") or (current_price * 0.015)
+        # VWAP Extension Risk
+        if trend_obj.get("vwap_extension_warning"):
+            long_sub -= 15
+            short_sub -= 15
+        else:
+            if ind.get("current_price", 0) > (trend_obj.get("vwap") or 0):
+                long_sub += 10
+            else:
+                short_sub += 10
 
-        # Evaluate 6 Modules
-        mod_trend = cls.evaluate_trend(ind_1h, current_price)
-        mod_mom = cls.evaluate_momentum(ind_1h)
-        mod_vol = cls.evaluate_volume(ind_1h)
-        mod_struct = cls.evaluate_structure(struct_1h)
-        mod_ob = cls.evaluate_orderbook(ob_intel)
-        mod_fut = cls.evaluate_futures(mark_data)
+        # Candle Intelligence
+        c_class = c_intel.get("classification")
+        if c_class == "STRONG_BULLISH":
+            long_sub += 18
+            short_sub -= 15
+        elif c_class == "WEAK_BULLISH":
+            long_sub += 8
+        elif c_class == "STRONG_BEARISH":
+            short_sub += 18
+            long_sub -= 15
+        elif c_class == "WEAK_BEARISH":
+            short_sub += 8
+        elif c_class == "SIDEWAYS":
+            long_sub -= 15
+            short_sub -= 15
 
-        # Multi-timeframe Confluence
-        tf_15m_bullish = (ind_15m.get("trend", {}).get("ema_20") or 0) > (ind_15m.get("trend", {}).get("ema_50") or 0)
-        tf_1h_bullish = mod_trend["alignment"] == "BULLISH"
-        tf_4h_bullish = (ind_4h.get("trend", {}).get("ema_20") or 0) > (ind_4h.get("trend", {}).get("ema_50") or 0)
+        return {
+            "long": max(0, min(100, int(round(long_sub)))),
+            "short": max(0, min(100, int(round(short_sub)))),
+            "verdict": final_ind.get("verdict", "MIXED"),
+            "candle": c_class or "SIDEWAYS",
+            "entry_suitability": final_ind.get("entry_suitability", "MODERATE")
+        }
 
-        # Weighted LONG & SHORT Score computation (100% total)
+    @classmethod
+    def compute_scores_from_modules(
+        cls,
+        mod_trend: Dict[str, Any],
+        mod_mom: Dict[str, Any],
+        mod_vol: Dict[str, Any],
+        mod_struct: Dict[str, Any],
+        mod_ob: Dict[str, Any],
+        mod_fut: Dict[str, Any],
+        mod_custom: Dict[str, Any],
+        mtf_confluence: str = "MIXED"
+    ) -> Dict[str, int]:
+        """Compute the final unified LONG and SHORT score from the 6 evaluation factors."""
         weighted_long = (
             mod_trend["long"] * cls.WEIGHTS["trend"] +
             mod_mom["long"] * cls.WEIGHTS["momentum"] +
             mod_vol["long"] * cls.WEIGHTS["volume"] +
             mod_struct["long"] * cls.WEIGHTS["market_structure"] +
             mod_ob["long"] * cls.WEIGHTS["order_book"] +
-            mod_fut["long"] * cls.WEIGHTS["futures_intelligence"]
+            mod_fut["long"] * cls.WEIGHTS["futures_intelligence"] +
+            mod_custom["long"] * cls.WEIGHTS["custom_indicator_suite"]
         )
 
         weighted_short = (
@@ -299,25 +330,81 @@ class DecisionPredictionEngine:
             mod_vol["short"] * cls.WEIGHTS["volume"] +
             mod_struct["short"] * cls.WEIGHTS["market_structure"] +
             mod_ob["short"] * cls.WEIGHTS["order_book"] +
-            mod_fut["short"] * cls.WEIGHTS["futures_intelligence"]
+            mod_fut["short"] * cls.WEIGHTS["futures_intelligence"] +
+            mod_custom["short"] * cls.WEIGHTS["custom_indicator_suite"]
         )
 
-        # Multi-timeframe alignment multiplier
-        mtf_confluence = "MIXED"
-        if tf_15m_bullish and tf_1h_bullish and tf_4h_bullish:
-            mtf_confluence = "FULL_BULLISH_ALIGNMENT"
+        if mtf_confluence == "FULL_BULLISH_ALIGNMENT":
             weighted_long = min(100.0, weighted_long * 1.08)
             weighted_short = max(0.0, weighted_short * 0.90)
-        elif not tf_15m_bullish and not tf_1h_bullish and not tf_4h_bullish:
-            mtf_confluence = "FULL_BEARISH_ALIGNMENT"
+        elif mtf_confluence == "FULL_BEARISH_ALIGNMENT":
             weighted_short = min(100.0, weighted_short * 1.08)
             weighted_long = max(0.0, weighted_long * 0.90)
 
         final_long = max(0, min(100, int(round(weighted_long))))
         final_short = max(0, min(100, int(round(weighted_short))))
+        return {"long_score": final_long, "short_score": final_short}
 
-        # Decision Direction & Thresholding (Calibrated for dynamic volatile markets)
-        # If one score has clear dominance over the other (>= 58 and delta >= 6)
+    @classmethod
+    async def analyze_decision(
+        cls, 
+        symbol: str = "BTCUSDT",
+        primary_interval: str = "1h"
+    ) -> Dict[str, Any]:
+        symbol = symbol.upper()
+
+        # Multi-timeframe fetch: 15m (Intraday), primary (e.g. 15m, 1h, 4h), 4h (Major Trend)
+        fetch_15m = binance_client.get_klines(symbol=symbol, interval="15m", limit=100)
+        fetch_primary = binance_client.get_klines(symbol=symbol, interval=primary_interval, limit=150)
+        fetch_4h = binance_client.get_klines(symbol=symbol, interval="4h", limit=100)
+        fetch_depth = binance_client.get_depth(symbol=symbol, limit=50)
+        fetch_mark = binance_client.get_mark_price(symbol=symbol)
+
+        klines_15m, klines_primary, klines_4h, depth_data, mark_data = await asyncio.gather(
+            fetch_15m, fetch_primary, fetch_4h, fetch_depth, fetch_mark
+        )
+
+        if not klines_primary or len(klines_primary) < 25:
+            return {"error": f"Insufficient kline data for {symbol} on {primary_interval}"}
+
+        # Indicators across timeframes
+        ind_primary = TechnicalAnalysisEngine.calculate_all(klines_primary)
+        ind_15m = TechnicalAnalysisEngine.calculate_all(klines_15m) if klines_15m and len(klines_15m) >= 25 else ind_primary
+        ind_4h = TechnicalAnalysisEngine.calculate_all(klines_4h) if klines_4h and len(klines_4h) >= 25 else ind_primary
+
+        struct_primary = MarketStructureEngine.analyze_structure(klines_primary)
+        ob_intel = OrderBookIntelligenceEngine.analyze_order_book(depth_data)
+
+        current_price = ind_primary.get("current_price", 0.0)
+        atr_14 = ind_primary.get("volatility", {}).get("atr_14") or (current_price * 0.015)
+
+        # Evaluate 6 Modules
+        mod_trend = cls.evaluate_trend(ind_primary, current_price)
+        mod_mom = cls.evaluate_momentum(ind_primary)
+        mod_vol = cls.evaluate_volume(ind_primary)
+        mod_struct = cls.evaluate_structure(struct_primary)
+        mod_ob = cls.evaluate_orderbook(ob_intel)
+        mod_fut = cls.evaluate_futures(mark_data)
+        mod_custom = cls.evaluate_custom_indicators(ind_primary)
+
+        # Multi-timeframe Confluence
+        tf_15m_bullish = (ind_15m.get("trend", {}).get("ema_20") or 0) > (ind_15m.get("trend", {}).get("ema_50") or 0)
+        tf_primary_bullish = mod_trend["alignment"] == "BULLISH"
+        tf_4h_bullish = (ind_4h.get("trend", {}).get("ema_20") or 0) > (ind_4h.get("trend", {}).get("ema_50") or 0)
+
+        mtf_confluence = "MIXED"
+        if tf_15m_bullish and tf_primary_bullish and tf_4h_bullish:
+            mtf_confluence = "FULL_BULLISH_ALIGNMENT"
+        elif not tf_15m_bullish and not tf_primary_bullish and not tf_4h_bullish:
+            mtf_confluence = "FULL_BEARISH_ALIGNMENT"
+
+        scores = cls.compute_scores_from_modules(
+            mod_trend, mod_mom, mod_vol, mod_struct, mod_ob, mod_fut, mod_custom, mtf_confluence
+        )
+        final_long = scores["long_score"]
+        final_short = scores["short_score"]
+
+        # Decision Direction & Thresholding
         if final_long >= 58 and final_long >= (final_short + 6):
             direction = "LONG"
             status = "STRONG_BULLISH_CONVICTION" if final_long >= 75 else "DEVELOPING_BULLISH_OPPORTUNITY"
@@ -334,9 +421,9 @@ class DecisionPredictionEngine:
             direction = "HOLD / NO TRADE"
             status = "NEUTRAL_RANGE_OR_CONFLICTING"
 
-        # Calculated Trade Parameters: Entry, Stop Loss, Target 1, Target 2, Risk/Reward
-        support = struct_1h.get("support_resistance", {}).get("nearest_support") or (current_price - 1.5 * atr_14)
-        resistance = struct_1h.get("support_resistance", {}).get("nearest_resistance") or (current_price + 1.5 * atr_14)
+        # Trade Setup Parameters
+        support = struct_primary.get("support_resistance", {}).get("nearest_support") or (current_price - 1.5 * atr_14)
+        resistance = struct_primary.get("support_resistance", {}).get("nearest_resistance") or (current_price + 1.5 * atr_14)
 
         if "LONG" in direction:
             entry_low = round(max(support, current_price - 0.3 * atr_14), 2)
@@ -358,13 +445,27 @@ class DecisionPredictionEngine:
             rr_ratio = round((current_price - target_1) / risk, 2) if risk > 0 else 1.5
         else:
             entry_zone = "No Trade Recommended"
-            stop_loss = None
-            target_1 = None
-            target_2 = None
-            rr_ratio = None
+            stop_loss = round(current_price - 1.5 * atr_14, 2)
+            target_1 = round(current_price + 2.0 * atr_14, 2)
+            target_2 = round(current_price + 3.0 * atr_14, 2)
+            rr_ratio = 1.33
+
+        # Professional Risk Plan for 10 USDT Account (2 USDT Risk)
+        risk_plan = risk_manager.calculate_trade_risk(
+            account_equity=10.0,
+            risk_budget_usdt=2.0,
+            entry_price=current_price,
+            stop_loss_price=stop_loss,
+            take_profit_1=target_1,
+            take_profit_2=target_2,
+            direction=direction,
+            exchange="BINANCE",
+            order_execution="TAKER"
+        )
 
         return {
             "symbol": symbol,
+            "interval": primary_interval,
             "direction": direction,
             "status": status,
             "current_price": current_price,
@@ -380,39 +481,40 @@ class DecisionPredictionEngine:
                 "risk_reward_ratio": rr_ratio,
                 "atr_14": round(atr_14, 2)
             },
+            "risk_management": risk_plan,
             "multi_timeframe_analysis": {
                 "confluence": mtf_confluence,
                 "tf_15m": "BULLISH" if tf_15m_bullish else "BEARISH",
-                "tf_1h": "BULLISH" if tf_1h_bullish else "BEARISH",
+                "tf_primary": "BULLISH" if tf_primary_bullish else "BEARISH",
                 "tf_4h": "BULLISH" if tf_4h_bullish else "BEARISH",
             },
             "module_evaluations": {
                 "trend": {
-                    "weight": "20%",
+                    "weight": "18%",
                     "long": mod_trend["long"],
                     "short": mod_trend["short"],
                     "summary": f"{mod_trend['alignment']} (ADX: {mod_trend['adx']})"
                 },
                 "momentum": {
-                    "weight": "20%",
+                    "weight": "16%",
                     "long": mod_mom["long"],
                     "short": mod_mom["short"],
                     "summary": f"{mod_mom['state']} (RSI: {mod_mom['rsi']})"
                 },
                 "volume": {
-                    "weight": "15%",
+                    "weight": "14%",
                     "long": mod_vol["long"],
                     "short": mod_vol["short"],
                     "summary": f"{mod_vol['flow']} (RVOL: {mod_vol['rvol']}x)"
                 },
                 "market_structure": {
-                    "weight": "20%",
+                    "weight": "16%",
                     "long": mod_struct["long"],
                     "short": mod_struct["short"],
                     "summary": f"{mod_struct['structure']} ({mod_struct['breakout']})"
                 },
                 "order_book": {
-                    "weight": "15%",
+                    "weight": "12%",
                     "long": mod_ob["long"],
                     "short": mod_ob["short"],
                     "summary": f"{mod_ob['pressure']} (Bid {mod_ob['bid_weight']}%)"
@@ -422,9 +524,14 @@ class DecisionPredictionEngine:
                     "long": mod_fut["long"],
                     "short": mod_fut["short"],
                     "summary": f"{mod_fut['bias']} (Funding: {mod_fut['funding_rate']:.4%})"
+                },
+                "custom_indicator_suite": {
+                    "weight": "14%",
+                    "long": mod_custom["long"],
+                    "short": mod_custom["short"],
+                    "summary": f"{mod_custom['verdict']} ({mod_custom['candle']}, {mod_custom['entry_suitability']})"
                 }
             }
         }
 
 decision_engine = DecisionPredictionEngine()
-

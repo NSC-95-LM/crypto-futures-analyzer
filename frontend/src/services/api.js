@@ -1,4 +1,6 @@
-const API_BASE = '/api';
+const API_BASE = import.meta.env.VITE_API_URL
+  ? `${import.meta.env.VITE_API_URL}/api`
+  : '/api';
 
 export async function fetchHealth() {
   const res = await fetch(`${API_BASE}/health`);
@@ -64,6 +66,25 @@ export async function fetchFuturesMetrics(symbol = 'BTCUSDT') {
 export async function fetchTradingDecision(symbol = 'BTCUSDT', interval = '1h') {
   const res = await fetch(`${API_BASE}/market/decision?symbol=${symbol}&interval=${interval}`);
   if (!res.ok) throw new Error(`Failed to fetch trading decision: ${res.status}`);
+  return res.json();
+}
+
+export async function fetchRiskCalculator(params) {
+  const query = new URLSearchParams(params).toString();
+  const res = await fetch(`${API_BASE}/market/risk-calculator?${query}`);
+  if (!res.ok) throw new Error(`Failed to fetch risk calculator: ${res.status}`);
+  return res.json();
+}
+
+export async function fetchCoinDCXInstruments() {
+  const res = await fetch(`${API_BASE}/market/coindcx/instruments`);
+  if (!res.ok) throw new Error(`Failed to fetch CoinDCX instruments: ${res.status}`);
+  return res.json();
+}
+
+export async function fetchDualScanner(minVolumeM = 20, limit = 25) {
+  const res = await fetch(`${API_BASE}/market/dual-scanner?min_volume_m=${minVolumeM}&limit=${limit}`);
+  if (!res.ok) throw new Error(`Failed to fetch dual scanner: ${res.status}`);
   return res.json();
 }
 

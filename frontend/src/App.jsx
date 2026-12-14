@@ -43,6 +43,7 @@ import {
   fetchActivePairs, 
   fetchTicker24h,
   fetchScannerResults,
+  fetchDualScanner,
   fetchKlines,
   fetchIndicators,
   fetchMarketIntelligence,
@@ -100,6 +101,8 @@ export default function App() {
 
   // Global AI Scanner Data (Top Longs / Shorts based on 6 decision factors)
   const [scannerData, setScannerData] = useState(null);
+  const [dualScannerData, setDualScannerData] = useState(null);
+  const [selectedEngine, setSelectedEngine] = useState('4h'); // '4h' (Engine A) or '15m' (Engine B)
   const [scannerLoading, setScannerLoading] = useState(false);
 
   // UI state
@@ -113,12 +116,13 @@ export default function App() {
   const loadInitialMarket = async () => {
     try {
       setLoading(true);
-      const [health, status, pairs, tickers, scan] = await Promise.all([
+      const [health, status, pairs, tickers, scan, dualScan] = await Promise.all([
         fetchHealth().catch(err => ({ status: 'error', error: err.message })),
         fetchMarketStatus().catch(err => ({ status: 'disconnected', error: err.message })),
         fetchActivePairs().catch(err => ({ active_usdt_perpetuals_count: 0, pairs: [] })),
         fetchTicker24h().catch(() => []),
-        fetchScannerResults(20, '1h', 30).catch(() => null)
+        fetchScannerResults(20, '1h', 30).catch(() => null),
+        fetchDualScanner(20, 30).catch(() => null)
       ]);
 
       setBackendHealth(health);
@@ -130,6 +134,9 @@ export default function App() {
       }
       if (scan && !scan.error) {
         setScannerData(scan);
+      }
+      if (dualScan && !dualScan.error) {
+        setDualScannerData(dualScan);
       }
     } catch (err) {
       console.error('Initial load error:', err);
@@ -178,7 +185,7 @@ export default function App() {
     loadSymbolDetails(selectedSymbol, selectedInterval);
   }, [selectedSymbol, selectedInterval]);
 
-  // Live klines refresh every 5s — updates the last candle via new candle data
+  // Live klines refresh every 10s — updates the last candle via new candle data safely
   useEffect(() => {
     const klineRefresh = setInterval(async () => {
       try {
@@ -187,18 +194,18 @@ export default function App() {
           setSelectedKlines(fresh);
         }
       } catch (_) {}
-    }, 5000);
+    }, 10000);
     return () => clearInterval(klineRefresh);
   }, [selectedInterval]);
 
-  // Periodic rescan for fresh AI recommendations
+  // Periodic rescan for fresh AI recommendations (every 45s to preserve exchange rate budget)
   useEffect(() => {
     const scanTimer = setInterval(async () => {
       try {
         const res = await fetchScannerResults(20, '1h', 30);
         if (res && !res.error) setScannerData(res);
       } catch (e) {}
-    }, 15000);
+    }, 45000);
     return () => clearInterval(scanTimer);
   }, []);
 
@@ -278,7 +285,7 @@ export default function App() {
       if (reconnectTimeout) clearTimeout(reconnectTimeout);
       if (ws) ws.close();
     };
-  }, [selectedSymbol]);
+  }, []);
 
   // Formatters
   const formatPrice = (val) => {
@@ -323,8 +330,16 @@ export default function App() {
   const isConnected = marketStatus?.status === 'connected';
 
   // Action to jump from AI recommendations directly into the grand chart view
-  const selectCoinAndOpenGrand = (symbol) => {
+  // CRITICAL FIX: Synchronizes interval with recommendation engine (e.g. 4h for Engine A, 15m for Engine B)
+  const selectCoinAndOpenGrand = (symbol, targetInterval = null) => {
     setSelectedSymbol(symbol);
+    if (targetInterval) {
+      setSelectedInterval(targetInterval);
+    } else if (selectedEngine === '4h') {
+      setSelectedInterval('4h');
+    } else if (selectedEngine === '15m') {
+      setSelectedInterval('15m');
+    }
     setActiveMainPage('grand');
   };
 
@@ -343,7 +358,7 @@ export default function App() {
             <div className="flex items-center space-x-2">
               <span className="font-extrabold text-slate-900 tracking-tight text-sm">Crypto Futures Terminal</span>
               <span className="text-[10px] px-2 py-0.2 rounded-full bg-indigo-50 text-indigo-700 border border-indigo-200 font-extrabold tracking-wide uppercase">
-                Version 2.1
+                Version 2.5
               </span>
             </div>
             <div className="text-[10px] text-slate-400 font-medium leading-none mt-0.5">
@@ -639,8 +654,10 @@ export default function App() {
             <aside className="w-84 border-l border-slate-200 bg-white flex flex-col shrink-0 overflow-hidden">
               <div className="border-b border-slate-200 bg-slate-50/50 p-2 flex items-center space-x-1 shrink-0 text-xs font-semibold">
                 {[
-                  { id: 'decision', label: 'Decision Engine' },
-                  { id: 'intel', label: 'Intelligence' },
+                  { id: 'decision', label: 'Decision' },
+                  { id: 'risk', label: 'Risk & Tax' },
+                  { id: 'indicators', label: 'Indicators' },
+                  { id: 'intel', label: 'Intel' },
                   { id: 'backtest', label: 'Backtest' }
                 ].map(tab => (
                   <button
@@ -782,7 +799,47 @@ export default function App() {
                       </div>
                     </div>
 
-                    {/* 6 Weighted Factor Modules with DYNAMIC COLOR INDICATOR */}
+                    {/* Professional Risk Management Snapshot in Decision Tab */}
+                    {selectedDecision?.risk_management && (
+                      <div className="bg-slate-50 p-4 rounded-xl border border-slate-200 space-y-2.5 font-mono text-xs">
+                        <div className="font-sans font-bold text-slate-900 text-xs flex items-center justify-between pb-1 border-b border-slate-200">
+                          <span className="flex items-center gap-1.5">
+                            <ShieldAlert className="w-3.5 h-3.5 text-amber-600" />
+                            Risk Plan (10 USDT Balance)
+                          </span>
+                          <span className={`text-[9px] px-1.5 py-0.5 rounded font-bold ${
+                            selectedDecision.risk_management.is_risk_aggressive ? 'bg-amber-100 text-amber-800' : 'bg-emerald-100 text-emerald-800'
+                          }`}>
+                            {selectedDecision.risk_management.risk_percent_of_account}% Risk
+                          </span>
+                        </div>
+                        <div className="flex justify-between">
+                          <span className="text-slate-500 font-sans">Leverage / Margin:</span>
+                          <span className="font-bold text-slate-900">
+                            {selectedDecision.risk_management.position_sizing?.recommended_leverage} (${selectedDecision.risk_management.position_sizing?.required_initial_margin_usdt} USDT)
+                          </span>
+                        </div>
+                        <div className="flex justify-between">
+                          <span className="text-slate-500 font-sans">Est. Liquidation:</span>
+                          <span className="font-bold text-rose-700">
+                            ${formatPrice(selectedDecision.risk_management.position_sizing?.estimated_liquidation_price)}
+                          </span>
+                        </div>
+                        <div className="flex justify-between">
+                          <span className="text-slate-500 font-sans">Max Planned Loss:</span>
+                          <span className="font-bold text-rose-700">
+                            -${selectedDecision.risk_management.pnl_and_costs?.maximum_planned_loss_usdt} USDT
+                          </span>
+                        </div>
+                        <div className="flex justify-between">
+                          <span className="text-slate-500 font-sans">Preserved Capital:</span>
+                          <span className="font-bold text-emerald-700">
+                            ${selectedDecision.risk_management.pnl_and_costs?.remaining_equity_after_sl} USDT
+                          </span>
+                        </div>
+                      </div>
+                    )}
+
                     <div className="space-y-2">
                       <span className="text-[11px] font-bold text-slate-800 uppercase tracking-wide block">
                         6-Factor Scoring Breakdown
@@ -815,6 +872,322 @@ export default function App() {
                           </div>
                         );
                       })}
+                    </div>
+                  </div>
+                )}
+
+                {/* Risk & Tax Tab */}
+                {rightPanelTab === 'risk' && (
+                  <div className="space-y-4 text-xs font-mono">
+                    <div className="bg-slate-50 p-4 rounded-xl border border-slate-200 space-y-3">
+                      <div className="font-sans font-bold text-slate-900 text-xs flex items-center justify-between pb-1 border-b border-slate-200">
+                        <span className="flex items-center gap-1.5">
+                          <Scale className="w-3.5 h-3.5 text-indigo-600" />
+                          Position Sizing & Capital Plan
+                        </span>
+                        <span className="text-[10px] text-slate-400">Account: 10 USDT</span>
+                      </div>
+
+                      <div className="grid grid-cols-2 gap-2 text-center">
+                        <div className="p-2 rounded bg-white border border-slate-200">
+                          <span className="text-[10px] text-slate-400 font-sans block">Risk Budget</span>
+                          <span className="text-base font-bold text-slate-900">
+                            ${selectedDecision?.risk_management?.risk_budget_usdt || 2.0} USDT
+                          </span>
+                          <span className="text-[9px] text-amber-600 block font-sans">20% of Account</span>
+                        </div>
+                        <div className="p-2 rounded bg-white border border-slate-200">
+                          <span className="text-[10px] text-slate-400 font-sans block">Recommended Lev</span>
+                          <span className="text-base font-bold text-indigo-700">
+                            {selectedDecision?.risk_management?.position_sizing?.recommended_leverage || '10x'}
+                          </span>
+                          <span className="text-[9px] text-slate-400 block font-sans">Margin: ${selectedDecision?.risk_management?.position_sizing?.required_initial_margin_usdt || '—'}</span>
+                        </div>
+                      </div>
+
+                      <div className="space-y-1.5 pt-2 border-t border-slate-200 text-[11px]">
+                        <div className="flex justify-between">
+                          <span className="text-slate-500 font-sans">Position Size:</span>
+                          <span className="font-bold">{selectedDecision?.risk_management?.position_sizing?.adjusted_quantity || '—'} ({selectedSymbol})</span>
+                        </div>
+                        <div className="flex justify-between">
+                          <span className="text-slate-500 font-sans">Notional Value:</span>
+                          <span className="font-bold">${selectedDecision?.risk_management?.position_sizing?.notional_value_usdt || '—'} USDT</span>
+                        </div>
+                        <div className="flex justify-between">
+                          <span className="text-slate-500 font-sans">Trading Fees (Entry+Exit):</span>
+                          <span className="font-bold text-slate-700">${selectedDecision?.risk_management?.pnl_and_costs?.total_estimated_costs_at_stop || '—'} USDT</span>
+                        </div>
+                        <div className="flex justify-between">
+                          <span className="text-slate-500 font-sans">Capital After Max Loss:</span>
+                          <span className="font-bold text-emerald-700">${selectedDecision?.risk_management?.pnl_and_costs?.remaining_equity_after_sl || 8.0} USDT</span>
+                        </div>
+                      </div>
+
+                      {selectedDecision?.risk_management?.warnings?.length > 0 && (
+                        <div className="p-2.5 rounded bg-amber-50 border border-amber-200 text-amber-800 text-[10px] font-sans space-y-1">
+                          {selectedDecision.risk_management.warnings.map((w, i) => (
+                            <div key={i} className="flex gap-1">
+                              <span>⚠️</span>
+                              <span>{w}</span>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+
+                    {/* Indian Tax & Regulatory Box */}
+                    <div className="bg-slate-50 p-4 rounded-xl border border-slate-200 space-y-2.5">
+                      <div className="font-sans font-bold text-slate-900 text-xs flex items-center gap-1.5 pb-1 border-b border-slate-200">
+                        <ShieldCheck className="w-3.5 h-3.5 text-emerald-600" />
+                        Indian Statutory & Tax Estimate
+                      </div>
+                      <div className="flex justify-between text-[11px]">
+                        <span className="text-slate-500 font-sans">GST on Brokerage (18%):</span>
+                        <span className="font-bold">${selectedDecision?.risk_management?.statutory_and_tax_estimates?.gst_on_commission_usdt || 0} USDT</span>
+                      </div>
+                      <div className="flex justify-between text-[11px]">
+                        <span className="text-slate-500 font-sans">VDA Tax (30% on Profit):</span>
+                        <span className="font-bold text-slate-700">${selectedDecision?.risk_management?.statutory_and_tax_estimates?.india_vda_tax_tp1_30pct || 0} USDT</span>
+                      </div>
+                      <div className="flex justify-between text-[11px]">
+                        <span className="text-slate-500 font-sans">Est. Net Profit (Post-Tax):</span>
+                        <span className="font-bold text-emerald-700">${selectedDecision?.risk_management?.statutory_and_tax_estimates?.net_profit_after_indian_vda_tax || 0} USDT</span>
+                      </div>
+                      <div className="p-2 rounded bg-white border border-slate-200 text-[9px] text-slate-500 font-sans leading-relaxed">
+                        Notice: Under Sec 115BBH, VDA transfer gains incur a 30% flat tax without loss set-off. Section 194S 1% TDS applies to domestic spot transfers.
+                      </div>
+                    </div>
+
+                    {/* Conservative Alternative */}
+                    <div className="bg-slate-50 p-3.5 rounded-xl border border-slate-200 space-y-2 text-[11px]">
+                      <div className="font-sans font-bold text-slate-900 text-xs pb-1 border-b border-slate-200">
+                        Conservative Risk Alternative (3% Rule)
+                      </div>
+                      <div className="flex justify-between">
+                        <span className="text-slate-500 font-sans">Risk Budget (3%):</span>
+                        <span className="font-bold text-emerald-700">${selectedDecision?.risk_management?.conservative_alternative?.conservative_budget_usdt || 0.30} USDT</span>
+                      </div>
+                      <div className="flex justify-between">
+                        <span className="text-slate-500 font-sans">Allocated Margin:</span>
+                        <span className="font-bold">${selectedDecision?.risk_management?.conservative_alternative?.conservative_margin_usdt || 0.50} USDT</span>
+                      </div>
+                    </div>
+                  </div>
+                )}
+
+                {/* Indicators Tab: 4 Indicators Suite & Candle Intelligence */}
+                {rightPanelTab === 'indicators' && (
+                  <div className="space-y-4 text-xs font-mono">
+                    {/* Final Indicator Verdict */}
+                    <div className={`p-4 rounded-xl border space-y-2 ${
+                      selectedIndicators?.final_indicator_verdict?.verdict === 'BULLISH'
+                        ? 'bg-emerald-50/70 border-emerald-300'
+                        : (selectedIndicators?.final_indicator_verdict?.verdict === 'BEARISH' 
+                            ? 'bg-rose-50/70 border-rose-300' 
+                            : 'bg-slate-50 border-slate-200')
+                    }`}>
+                      <div className="flex justify-between items-center">
+                        <span className="text-[10px] uppercase font-bold text-slate-400 tracking-wider">
+                          Indicator Suite Verdict
+                        </span>
+                        <span className={`text-[10px] font-bold px-2 py-0.5 rounded ${
+                          selectedIndicators?.final_indicator_verdict?.verdict === 'BULLISH'
+                            ? 'bg-emerald-100 text-emerald-800'
+                            : (selectedIndicators?.final_indicator_verdict?.verdict === 'BEARISH'
+                                ? 'bg-rose-100 text-rose-800'
+                                : 'bg-slate-200 text-slate-700')
+                        }`}>
+                          {selectedIndicators?.final_indicator_verdict?.entry_suitability || 'EVALUATING'}
+                        </span>
+                      </div>
+
+                      <div className={`text-xl font-black font-mono ${
+                        selectedIndicators?.final_indicator_verdict?.verdict === 'BULLISH'
+                          ? 'text-emerald-700'
+                          : (selectedIndicators?.final_indicator_verdict?.verdict === 'BEARISH' ? 'text-rose-700' : 'text-slate-800')
+                      }`}>
+                        {selectedIndicators?.final_indicator_verdict?.verdict || 'MIXED / NEUTRAL'}
+                      </div>
+
+                      <div className="text-[11px] text-slate-600 font-sans space-y-1 pt-1 border-t border-slate-200/60">
+                        <div>
+                          <strong className="text-slate-800">Support: </strong>
+                          {(selectedIndicators?.final_indicator_verdict?.supporting_evidence || []).join(', ') || 'None'}
+                        </div>
+                        <div>
+                          <strong className="text-slate-800">Conflict: </strong>
+                          {(selectedIndicators?.final_indicator_verdict?.conflicting_evidence || []).join(', ') || 'None'}
+                        </div>
+                      </div>
+                    </div>
+
+                    {/* Indicator 1: EMA Intelligence Card */}
+                    <div className="bg-slate-50 p-3.5 rounded-xl border border-slate-200 space-y-2">
+                      <div className="font-sans font-bold text-slate-900 text-xs flex items-center justify-between pb-1 border-b border-slate-200">
+                        <span className="flex items-center gap-1.5">
+                          <Activity className="w-3.5 h-3.5 text-amber-500" />
+                          EMA Intelligence (7/21/50/200)
+                        </span>
+                        <span className={`text-[9px] px-1.5 py-0.5 rounded font-bold ${
+                          selectedIndicators?.trend?.ema_crossover_intelligence?.summary_verdict?.includes('BULLISH')
+                            ? 'bg-emerald-100 text-emerald-800'
+                            : 'bg-rose-100 text-rose-800'
+                        }`}>
+                          {selectedIndicators?.trend?.ema_crossover_intelligence?.summary_verdict || 'EVALUATING'}
+                        </span>
+                      </div>
+                      
+                      <div className="grid grid-cols-2 gap-1.5 text-[11px]">
+                        <div className="p-1.5 rounded bg-white border border-slate-200">
+                          <span className="text-[10px] text-yellow-600 font-bold block">EMA 7 (Yellow)</span>
+                          <span className="font-bold text-slate-900">${formatPrice(selectedIndicators?.trend?.ema_7)}</span>
+                        </div>
+                        <div className="p-1.5 rounded bg-white border border-slate-200">
+                          <span className="text-[10px] text-black font-bold block">EMA 21 (Black)</span>
+                          <span className="font-bold text-slate-900">${formatPrice(selectedIndicators?.trend?.ema_21)}</span>
+                        </div>
+                        <div className="p-1.5 rounded bg-white border border-slate-200">
+                          <span className="text-[10px] text-orange-600 font-bold block">EMA 50 (Orange)</span>
+                          <span className="font-bold text-slate-900">${formatPrice(selectedIndicators?.trend?.ema_50)}</span>
+                        </div>
+                        <div className="p-1.5 rounded bg-white border border-slate-200">
+                          <span className="text-[10px] text-purple-600 font-bold block">EMA 200 (Purple)</span>
+                          <span className="font-bold text-slate-900">${formatPrice(selectedIndicators?.trend?.ema_200)}</span>
+                        </div>
+                      </div>
+
+                      <div className="pt-1.5 border-t border-slate-200 text-[11px] space-y-1">
+                        <div className="flex justify-between">
+                          <span className="text-slate-500 font-sans">EMA 7/21 Cross:</span>
+                          <span className="font-bold text-slate-900">
+                            {selectedIndicators?.trend?.ema_crossover_intelligence?.cross_7_21?.status?.replace(/_/g, ' ') || 'ALIGNED'}
+                          </span>
+                        </div>
+                        <div className="flex justify-between">
+                          <span className="text-slate-500 font-sans">EMA 50/200 Cross:</span>
+                          <span className="font-bold text-slate-900">
+                            {selectedIndicators?.trend?.ema_crossover_intelligence?.cross_50_200?.status?.replace(/_/g, ' ') || 'ALIGNED'}
+                          </span>
+                        </div>
+                      </div>
+                    </div>
+
+                    {/* Indicator 2: SuperTrend Card */}
+                    <div className="bg-slate-50 p-3.5 rounded-xl border border-slate-200 space-y-2">
+                      <div className="font-sans font-bold text-slate-900 text-xs flex items-center justify-between pb-1 border-b border-slate-200">
+                        <span className="flex items-center gap-1.5">
+                          <Target className="w-3.5 h-3.5 text-emerald-600" />
+                          SuperTrend (14, 3.0)
+                        </span>
+                        <span className={`text-[9px] px-1.5 py-0.5 rounded font-bold ${
+                          selectedIndicators?.trend?.supertrend?.status === 'BULLISH'
+                            ? 'bg-emerald-100 text-emerald-800'
+                            : 'bg-rose-100 text-rose-800'
+                        }`}>
+                          {selectedIndicators?.trend?.supertrend?.status || 'NEUTRAL'}
+                        </span>
+                      </div>
+                      
+                      <div className="flex justify-between items-center text-[11px]">
+                        <span className="text-slate-500 font-sans">Stop Band:</span>
+                        <span className="font-bold text-slate-900">${formatPrice(selectedIndicators?.trend?.supertrend?.value)}</span>
+                      </div>
+                      <div className="flex justify-between items-center text-[11px]">
+                        <span className="text-slate-500 font-sans">Confirmation:</span>
+                        <span className="font-bold text-indigo-700 font-mono">
+                          {selectedIndicators?.trend?.supertrend?.confirmation?.replace(/_/g, ' ') || 'CONFIRMED'}
+                        </span>
+                      </div>
+                    </div>
+
+                    {/* Indicator 3: Ichimoku Cloud System */}
+                    <div className="bg-slate-50 p-3.5 rounded-xl border border-slate-200 space-y-2">
+                      <div className="font-sans font-bold text-slate-900 text-xs flex items-center justify-between pb-1 border-b border-slate-200">
+                        <span className="flex items-center gap-1.5">
+                          <Layers className="w-3.5 h-3.5 text-indigo-600" />
+                          Ichimoku Cloud (9, 26, 52)
+                        </span>
+                        <span className={`text-[9px] px-1.5 py-0.5 rounded font-bold ${
+                          selectedIndicators?.trend?.ichimoku?.verdict?.includes('BULLISH')
+                            ? 'bg-emerald-100 text-emerald-800'
+                            : (selectedIndicators?.trend?.ichimoku?.verdict?.includes('BEARISH') ? 'bg-rose-100 text-rose-800' : 'bg-slate-200 text-slate-700')
+                        }`}>
+                          {selectedIndicators?.trend?.ichimoku?.verdict || 'NEUTRAL'}
+                        </span>
+                      </div>
+
+                      <div className="grid grid-cols-2 gap-1 text-[11px]">
+                        <div>Tenkan (9): <strong>${formatPrice(selectedIndicators?.trend?.ichimoku?.tenkan_sen)}</strong></div>
+                        <div>Kijun (26): <strong>${formatPrice(selectedIndicators?.trend?.ichimoku?.kijun_sen)}</strong></div>
+                        <div>Span A: <strong>${formatPrice(selectedIndicators?.trend?.ichimoku?.senkou_span_a)}</strong></div>
+                        <div>Span B: <strong>${formatPrice(selectedIndicators?.trend?.ichimoku?.senkou_span_b)}</strong></div>
+                      </div>
+                    </div>
+
+                    {/* Indicator 4: Session VWAP & Entry Risk */}
+                    <div className="bg-slate-50 p-3.5 rounded-xl border border-slate-200 space-y-2">
+                      <div className="font-sans font-bold text-slate-900 text-xs flex items-center justify-between pb-1 border-b border-slate-200">
+                        <span className="flex items-center gap-1.5">
+                          <Gauge className="w-3.5 h-3.5 text-blue-600" />
+                          Session VWAP (UTC Anchor)
+                        </span>
+                        <span className={`text-[9px] px-1.5 py-0.5 rounded font-bold ${
+                          selectedIndicators?.trend?.vwap_extension_warning ? 'bg-amber-100 text-amber-800' : 'bg-emerald-100 text-emerald-800'
+                        }`}>
+                          {selectedIndicators?.trend?.vwap_extension_warning ? 'EXTENSION RISK' : 'HEALTHY ZONE'}
+                        </span>
+                      </div>
+
+                      <div className="flex justify-between items-center text-[11px]">
+                        <span className="text-slate-500 font-sans">Session VWAP:</span>
+                        <span className="font-bold text-slate-900">${formatPrice(selectedIndicators?.trend?.vwap)}</span>
+                      </div>
+                      <div className="flex justify-between items-center text-[11px]">
+                        <span className="text-slate-500 font-sans">Distance %:</span>
+                        <span className={`font-bold ${
+                          (selectedIndicators?.trend?.vwap_distance_percent || 0) >= 0 ? 'text-emerald-600' : 'text-rose-600'
+                        }`}>
+                          {(selectedIndicators?.trend?.vwap_distance_percent || 0) >= 0 ? '+' : ''}{selectedIndicators?.trend?.vwap_distance_percent || 0}%
+                        </span>
+                      </div>
+                      <div className="flex justify-between items-center text-[11px]">
+                        <span className="text-slate-500 font-sans">Trajectory:</span>
+                        <span className="font-bold text-slate-800">{selectedIndicators?.trend?.vwap_movement || 'APPROACHING'}</span>
+                      </div>
+                    </div>
+
+                    {/* Candle-Based Trend Intelligence */}
+                    <div className="bg-slate-50 p-3.5 rounded-xl border border-slate-200 space-y-2">
+                      <div className="font-sans font-bold text-slate-900 text-xs flex items-center justify-between pb-1 border-b border-slate-200">
+                        <span className="flex items-center gap-1.5">
+                          <Sparkles className="w-3.5 h-3.5 text-purple-600" />
+                          Candle Intelligence
+                        </span>
+                        <span className="text-[9px] px-1.5 py-0.5 rounded font-bold bg-purple-100 text-purple-800">
+                          {selectedIndicators?.candle_intelligence?.classification?.replace(/_/g, ' ') || 'NORMAL'}
+                        </span>
+                      </div>
+
+                      <div className="flex justify-between items-center text-[11px]">
+                        <span className="text-slate-500 font-sans">Opening Type:</span>
+                        <span className="font-bold text-slate-800 font-sans">
+                          {selectedIndicators?.candle_intelligence?.open_type?.replace(/_/g, ' ') || 'NEUTRAL OPEN'}
+                        </span>
+                      </div>
+
+                      <div className="flex justify-between items-center text-[11px]">
+                        <span className="text-slate-500 font-sans">3-Bar Progression:</span>
+                        <span className="font-bold text-indigo-700">
+                          {selectedIndicators?.candle_intelligence?.continuation_status?.replace(/_/g, ' ') || 'CONSOLIDATING'}
+                        </span>
+                      </div>
+
+                      {selectedIndicators?.candle_intelligence?.wick_warning && (
+                        <div className="p-1.5 rounded bg-amber-50 border border-amber-200 text-amber-800 text-[10px] font-sans font-semibold">
+                          ⚠️ {selectedIndicators?.candle_intelligence?.wick_warning.replace(/_/g, ' ')} detected
+                        </div>
+                      )}
                     </div>
                   </div>
                 )}
@@ -942,44 +1315,84 @@ export default function App() {
         {activeMainPage === 'recommendations' && (
           <div className="flex-1 overflow-y-auto p-6 bg-slate-50 space-y-6">
             
-            {/* Page Header */}
-            <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-xs flex items-center justify-between">
+            {/* Page Header with Dual-Engine Selector */}
+            <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-xs flex flex-wrap items-center justify-between gap-4">
               <div>
-                <h2 className="text-xl font-black text-slate-900 font-mono tracking-tight flex items-center gap-2">
-                  <Sparkles className="w-5 h-5 text-indigo-600" />
-                  AI Quantitative Signal Recommendations
-                </h2>
+                <div className="flex items-center space-x-3">
+                  <h2 className="text-xl font-black text-slate-900 font-mono tracking-tight flex items-center gap-2">
+                    <Sparkles className="w-5 h-5 text-indigo-600" />
+                    AI Quantitative Signal Recommendations
+                  </h2>
+                  <span className="text-[11px] px-2.5 py-0.5 rounded-full font-bold bg-indigo-50 text-indigo-700 border border-indigo-200">
+                    Dual Engines (4H & 15M)
+                  </span>
+                </div>
                 <p className="text-xs text-slate-500 font-medium mt-1">
-                  Continuously evaluated by the 6-factor decision engine (Trend 20%, Momentum 20%, Structure 20%, Volume 15%, Order Book 15%, Futures 10%).
+                  Continuously evaluated by the unified engine (Custom 4-Indicators, Candle Intelligence, Order Book & Futures Flow).
                   <strong className="text-slate-800 ml-1">Click any coin card to instantly load its grand chart & order setup.</strong>
                 </p>
               </div>
 
-              <button
-                onClick={() => setActiveMainPage('grand')}
-                className="px-4 py-2 bg-slate-900 text-white rounded-lg text-xs font-bold hover:bg-slate-800 transition cursor-pointer"
-              >
-                Back to Grand Terminal
-              </button>
+              <div className="flex items-center space-x-3">
+                {/* Engine Selector Tab */}
+                <div className="flex items-center bg-slate-100 p-1 rounded-xl border border-slate-200 text-xs font-bold">
+                  <button
+                    onClick={() => setSelectedEngine('4h')}
+                    className={`px-3 py-1.5 rounded-lg transition-all cursor-pointer flex items-center gap-1.5 ${
+                      selectedEngine === '4h'
+                        ? 'bg-white text-indigo-900 shadow-xs'
+                        : 'text-slate-500 hover:text-slate-900'
+                    }`}
+                  >
+                    <Clock className="w-3.5 h-3.5 text-indigo-600" />
+                    Engine A (4H Day-Trading)
+                  </button>
+                  <button
+                    onClick={() => setSelectedEngine('15m')}
+                    className={`px-3 py-1.5 rounded-lg transition-all cursor-pointer flex items-center gap-1.5 ${
+                      selectedEngine === '15m'
+                        ? 'bg-white text-emerald-900 shadow-xs'
+                        : 'text-slate-500 hover:text-slate-900'
+                    }`}
+                  >
+                    <Zap className="w-3.5 h-3.5 text-emerald-600" />
+                    Engine B (15M Fast-Trading)
+                  </button>
+                </div>
+
+                <button
+                  onClick={() => setActiveMainPage('grand')}
+                  className="px-4 py-2 bg-slate-900 text-white rounded-lg text-xs font-bold hover:bg-slate-800 transition cursor-pointer"
+                >
+                  Back to Grand Terminal
+                </button>
+              </div>
             </div>
 
-            {/* Top 5 Opportunities Grid */}
+            {/* Top 5 Opportunities Grid (Dual Engine Active View) */}
             <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
               
               {/* Top 5 LONG / Bullish Recommendations */}
               <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-xs space-y-4">
                 <div className="flex justify-between items-center pb-3 border-b border-slate-100">
-                  <h3 className="text-sm font-bold text-emerald-800 flex items-center gap-2">
-                    <TrendingUp className="w-4 h-4 text-emerald-600" />
-                    Top 5 Ranked LONG / Bullish Opportunities
-                  </h3>
+                  <div>
+                    <h3 className="text-sm font-bold text-emerald-800 flex items-center gap-2">
+                      <TrendingUp className="w-4 h-4 text-emerald-600" />
+                      Top 5 Ranked LONG / Bullish Opportunities
+                    </h3>
+                    <span className="text-[10px] text-slate-400 font-sans">
+                      {selectedEngine === '4h' ? 'Engine A: 4H Candle Analysis' : 'Engine B: 15M Fast-Action Analysis'}
+                    </span>
+                  </div>
                   <span className="text-[11px] px-2 py-0.5 rounded bg-emerald-50 text-emerald-700 font-semibold border border-emerald-200">
                     Dual Score (0-100)
                   </span>
                 </div>
 
                 <div className="space-y-3">
-                  {(scannerData?.top_longs || []).slice(0, 5).map((p, idx) => (
+                  {((selectedEngine === '4h' 
+                      ? dualScannerData?.engine_4h?.top_bullish 
+                      : dualScannerData?.engine_15m?.top_bullish) || (scannerData?.top_longs || [])).slice(0, 5).map((p, idx) => (
                     <div
                       key={p.symbol}
                       onClick={() => selectCoinAndOpenGrand(p.symbol)}
@@ -995,6 +1408,10 @@ export default function App() {
                           </div>
                           <div className="text-xs text-slate-500 font-mono">
                             ${formatPrice(p.price)} • <span className="text-emerald-600 font-bold">{formatPercent(p.price_change_percent)}</span>
+                          </div>
+                          <div className="text-[10px] text-slate-400 font-sans mt-0.5">
+                            {p.ema_crossover ? `EMA: ${p.ema_crossover.replace(/_/g, ' ')}` : ''}
+                            {p.candle_classification ? ` • Candle: ${p.candle_classification.replace(/_/g, ' ')}` : ''}
                           </div>
                         </div>
                       </div>
@@ -1015,17 +1432,24 @@ export default function App() {
               {/* Top 5 SHORT / Bearish Recommendations */}
               <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-xs space-y-4">
                 <div className="flex justify-between items-center pb-3 border-b border-slate-100">
-                  <h3 className="text-sm font-bold text-rose-800 flex items-center gap-2">
-                    <TrendingDown className="w-4 h-4 text-rose-600" />
-                    Top 5 Ranked SHORT / Bearish Opportunities
-                  </h3>
+                  <div>
+                    <h3 className="text-sm font-bold text-rose-800 flex items-center gap-2">
+                      <TrendingDown className="w-4 h-4 text-rose-600" />
+                      Top 5 Ranked SHORT / Bearish Opportunities
+                    </h3>
+                    <span className="text-[10px] text-slate-400 font-sans">
+                      {selectedEngine === '4h' ? 'Engine A: 4H Candle Analysis' : 'Engine B: 15M Fast-Action Analysis'}
+                    </span>
+                  </div>
                   <span className="text-[11px] px-2 py-0.5 rounded bg-rose-50 text-rose-700 font-semibold border border-rose-200">
                     Dual Score (0-100)
                   </span>
                 </div>
 
                 <div className="space-y-3">
-                  {(scannerData?.top_shorts || []).slice(0, 5).map((p, idx) => (
+                  {((selectedEngine === '4h' 
+                      ? dualScannerData?.engine_4h?.top_bearish 
+                      : dualScannerData?.engine_15m?.top_bearish) || (scannerData?.top_shorts || [])).slice(0, 5).map((p, idx) => (
                     <div
                       key={p.symbol}
                       onClick={() => selectCoinAndOpenGrand(p.symbol)}
@@ -1041,6 +1465,10 @@ export default function App() {
                           </div>
                           <div className="text-xs text-slate-500 font-mono">
                             ${formatPrice(p.price)} • <span className="text-rose-600 font-bold">{formatPercent(p.price_change_percent)}</span>
+                          </div>
+                          <div className="text-[10px] text-slate-400 font-sans mt-0.5">
+                            {p.ema_crossover ? `EMA: ${p.ema_crossover.replace(/_/g, ' ')}` : ''}
+                            {p.candle_classification ? ` • Candle: ${p.candle_classification.replace(/_/g, ' ')}` : ''}
                           </div>
                         </div>
                       </div>
